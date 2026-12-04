@@ -1,0 +1,110 @@
+<pre>
+  BIP: XXX
+  Layer: Consensus (soft fork)
+  Title: Emergency Quantum-Resistant SHA-256 Hash-Based Signatures and Commit-Reveal Scheme
+  Author: Phung Van Vu <contact@frogvu.com>
+  Comments-Summary: No comments yet.
+  Comments-URI: https://github.com/bitcoin/bips/wiki/Comments:BIP-XXX
+  Status: Draft
+  Type: Standards Track
+  Created: 2026-12-05
+  License: BSD-2-Clause
+</pre>
+
+==Abstract==
+
+This document proposes an opt-in soft fork introducing a temporary, conservative quantum-resistant spending path for Bitcoin using exclusively SHA-256 hash-based primitives (Winternitz One-Time Signatures Plus, WOTS+) combined with a mandatory two-step Commit-Reveal transaction protocol. This mechanism is designed as an emergency 12-to-24-month defensive bridge to protect Unspent Transaction Outputs (UTXOs) against Shor's algorithm without introducing unvetted post-quantum cryptographic assumptions into Bitcoin's consensus layer.
+
+==Motivation==
+
+Cryptographically Relevant Quantum Computers (CRQCs) running Shor's algorithm threaten Bitcoin's elliptic curve cryptography (ECDSA and Schnorr signatures) by enabling the derivation of a private key from an exposed public key. In particular, UTXOs become vulnerable during the mempool confirmation window once a spending transaction broadcasts its public key, allowing a quantum-capable attacker to compute the private key and broadcast a competing high-fee transaction (Replace-By-Fee theft).
+
+Conversely, Grover's algorithm only offers a quadratic speedup against preimage resistance, reducing the effective security of SHA-256 from 256 bits to 128 bits—a margin that remains computationally infeasible to break. 
+
+While long-term post-quantum signature schemes (such as lattice-based ML-DSA or STARK-based aggregation) require years of cryptanalytic vetting and significant consensus changes, Bitcoin requires an immediate, ultra-conservative fallback option. By relying solely on SHA-256—a primitive already deeply embedded in Bitcoin Script (`OP_SHA256`) and ASIC infrastructure—this proposal provides a self-contained emergency shield that preserves network security for at least 12 to 24 months while compact long-term schemes mature.
+
+==Specification==
+
+===1. Overview of the Two-Layer Defense===
+
+To eliminate public-key exposure and resist quantum forgery, spending from a Quantum-Resistant SHA-256 Output (P2QR-SHA256) requires:
+1. '''Commit-Reveal Enforcement:''' Preventing mempool front-running by decoupling transaction authorization from public-key/preimage revelation across separate blocks.
+2. '''SHA-256 WOTS+ Verification:''' Replacing elliptic curve signature checks with a Winternitz One-Time Signature Plus (WOTS+) scheme instantiated strictly with SHA-256.
+
+===2. Output Script Structure (Witness v2 / Tapscript Leaf)===
+
+A new SegWit witness program version (or a dedicated Tapscript opcode `OP_CHECKSIG_SHA256WOTS` redefining an `OP_SUCCESSx` opcode) is defined with a 32-byte witness program:
+
+`OP_2 <32-byte_WOTS+_Public_Key_Root>`
+
+Where `<32-byte_WOTS+_Public_Key_Root>` is the SHA-256 hash of the concatenated WOTS+ public key chains (`PK_0 || PK_1 || ... || PK_{len-1}`).
+
+===3. WOTS+ Parameters (SHA-256 Instantiation)===
+
+To balance signature size and verification cost within existing block weight limits, the scheme uses fixed parameters:
+* '''Hash Function ($H$):''' Standard `SHA-256` ($n = 32$ bytes, $256$-bit output).
+* '''Winternitz Parameter ($w$):''' $w = 16$ (each base-$w$ digit represents 4 bits).
+* '''Message Length ($len_1$):''' $\lceil 256 / \log_2(16) \rceil = 64$ chains.
+* '''Checksum Length ($len_2$):''' $\lfloor \log_{16}(64 \times 15) \rfloor + 1 = 3$ chains.
+* '''Total Chains ($len$):''' $len = len_1 + len_2 = 67$ chains.
+* '''Private Key ($SK$):''' 67 cryptographically secure random 32-byte values ($sk_0, sk_1, \dots, sk_{66}$).
+* '''Public Key ($PK$):''' Each element $pk_i = H^{15}(sk_i)$ (15 iterative applications of SHA-256). The compressed root is $PK_{root} = H(pk_0 \parallel pk_1 \parallel \dots \parallel pk_{66})$.
+
+'''Signature Size Calculation:'''
+A WOTS+ signature consists of 67 intermediate hash values (32 bytes each):
+$$\text{Signature Size} = 67 \times 32\text{ bytes} = 2,144\text{ bytes}$$
+
+Because the signature resides in the SegWit witness field, it receives the standard 75% witness discount:
+$$\text{Witness Weight} = 2,144\text{ WU} \quad (\approx 536\text{ vBytes})$$
+
+===4. Mandatory Commit-Reveal Protocol===
+
+Because revealing WOTS+ chain preimages exposes partial hash chains, a quantum attacker with Grover-accelerated hardware could theoretically attempt partial preimage grinding if given unlimited mempool time, or front-run standard transactions. To neutralize mempool attacks completely, spending a `P2QR-SHA256` UTXO requires two sequential transactions:
+
+====Step A: Commitment Transaction ($TX_{commit}$)====
+The spender broadcasts a transaction creating a commitment output containing:
+$$C = \text{SHA256}(\text{SIGHASH\_ALL\_DIGEST}(TX_{reveal}) \parallel R)$$
+Where:
+* $\text{SIGHASH\_ALL\_DIGEST}(TX_{reveal})$ commits to the exact inputs, destination outputs, and fee of the final spending transaction.
+* $R$ is a 32-byte random salt preventing dictionary/rainbow-table pre-computation.
+
+$TX_{commit}$ reveals zero WOTS+ key material. It must be mined into a block at height $h_{commit}$.
+
+====Step B: Reveal & Spend Transaction ($TX_{reveal}$)====
+$TX_{reveal}$ is consensus-valid **if and only if**:
+1. It references the commitment output from $TX_{commit}$ as an input.
+2. The current block height $h_{reveal} \ge h_{commit} + 6$ (enforcing a 6-block maturity delay to prevent shallow chain reorganizations from exposing the signature before the commitment is buried).
+3. The witness stack provides: `[WOTS+_Signature (2,144 bytes), Salt R (32 bytes), PK_root (32 bytes)]`.
+4. Consensus validation verifies:
+   a. $\text{SHA256}(\text{SIGHASH\_ALL\_DIGEST}(TX_{reveal}) \parallel R) == C$
+   b. Recomputing the remaining $15 - d_i$ SHA-256 steps for all 67 chains from the WOTS+ signature against $M = \text{SIGHASH\_ALL\_DIGEST}(TX_{reveal})$ yields a 67-element vector whose SHA-256 hash matches `PK_root`.
+
+===5. Address Reuse Prohibition (Consensus/Policy Rule)===
+
+WOTS+ is strictly a one-time signature scheme. Signing two distinct messages with the same $SK$ compromises security. Wallets implementing this BIP MUST immediately sweep the entire balance of a `P2QR-SHA256` UTXO into a fresh `P2QR-SHA256` change address upon spending. Nodes SHOULD apply standardness policy rules rejecting mempool transactions that spend from a previously seen `PK_root`.
+
+==Backward Compatibility==
+
+This proposal is deployed as a soft fork. 
+* Legacy nodes will view `OP_2 <32-byte_program>` outputs as anyone-can-spend standard SegWit v2 outputs and will accept blocks containing them without validating the WOTS+ witness rules.
+* Existing P2PKH, P2WPKH, P2SH, and Taproot (v1) UTXOs remain unaffected; users opt into `P2QR-SHA256` voluntarily by transferring funds to the new witness program.
+
+==Rationale==
+
+===Why Pure SHA-256 Instead of Lattice or Multivariate Schemes?===
+Novel post-quantum algorithms (e.g., Dilithium, Falcon) rely on mathematical hardness assumptions (Module-LWE, NTRU) that have undergone less than a decade of real-world adversarial scrutiny. History shows rapid cryptanalytic breakthroughs often occur against newly standardized schemes (e.g., SIKE, Rainbow). SHA-256 has withstood over two decades of global scrutiny and relies solely on collision and preimage resistance.
+
+===Why 12–24 Months Emergency Lifespan?===
+At ~536 vBytes per signature, maximum network throughput under 100% `P2QR-SHA256` adoption would drop from ~2,500–4,000 transactions per block to roughly ~1,500–1,800 transactions per block (a ~50% capacity reduction). While suboptimal for permanent global scaling, a 50% throughput reduction is entirely acceptable as an emergency survival mode for 1 to 2 years—preserving store-of-value integrity and preventing catastrophic theft while the ecosystem transitions to ZK-STARK signature aggregation or compact hash-based trees (SPHINCS+/XMSS).
+
+===Computational Cost on Full Nodes===
+Verifying one WOTS+ signature requires at most $67 \times 15 = 1,005$ SHA-256 evaluations. Modern CPUs equipped with SHA-NI hardware extensions execute ~1,000 SHA-256 hashes in under 5 microseconds, introducing negligible CPU overhead during block validation.
+
+==Reference Implementation==
+
+A reference implementation in Python (for functional test vectors) and C++ (for Bitcoin Core consensus validation via `crypto/sha256.h`) is under development at:
+`https://github.com/bitcoin/bitcoin/pull/XXXXX` (Placeholder)
+
+==Copyright==
+
+This document is licensed under the 2-clause BSD license.
