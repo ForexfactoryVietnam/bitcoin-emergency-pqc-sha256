@@ -46,7 +46,7 @@ On 2026-12-30, all four built-in assertions ran successfully against source blob
 - Benchmark verification and block-weight trade-offs using reproducible measurements before making performance claims.
 - Build independent negative test vectors and a consensus integration test harness before considering a production proposal.
 
-Please share reproducible review feedback in [Issues](https://github.com/ForexfactoryVietnam/bitcoin-emergency-pqc-sha256/issues): source revision, relevant section, expected versus actual behavior, test environment and synthetic inputs are valuable. Never include seed phrases, wallet credentials or private keys.
+Please share reproducible review feedback in [Issues](https://github.com/FrogVu/bitcoin-emergency-pqc-sha256/issues): source revision, relevant section, expected versus actual behavior, test environment and synthetic inputs are valuable. Never include seed phrases, wallet credentials or private keys.
 
 ## References
 
@@ -60,4 +60,4 @@ The draft documents state a BSD-2-Clause document license; verify applicable per
 
 Đây là nghiên cứu độc lập về chữ ký một lần dựa trên SHA-256 và cơ chế commit–reveal cho Bitcoin. Mã Python chỉ kiểm tra dữ liệu tổng hợp; chưa tích hợp Bitcoin Core, chưa kiểm toán mật mã và không phải BIP đã được đánh số hoặc chấp nhận. Không dùng để giữ tiền, tạo địa chỉ nhận tiền hay ký giao dịch thật.
 
-[FrogVu](https://frogvu.com/) · [Danh mục dự án](https://github.com/ForexfactoryVietnam)
+[FrogVu](https://frogvu.com/) · [Danh mục dự án](https://github.com/FrogVu)
